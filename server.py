@@ -3,7 +3,6 @@ import heapq
 import time
 import threading
 from flask import Flask, jsonify, send_file
-import os
 
 app = Flask(__name__)
 
@@ -24,36 +23,44 @@ UNKNOWN = 0
 FREE    = 1
 WALL    = 2
 
-grid         = [[UNKNOWN]*GRID_SIZE for _ in range(GRID_SIZE)]
-visited      = set()
-robot_pos    = [GRID_SIZE//2, GRID_SIZE//2]
-robot_facing = 0
-start_pos    = tuple(robot_pos)
+grid          = [[UNKNOWN]*GRID_SIZE for _ in range(GRID_SIZE)]
+visited       = set()
+robot_pos     = [GRID_SIZE//2, GRID_SIZE//2]
+robot_facing  = 0
+start_pos     = tuple(robot_pos)
 last_distance = 0
-status_msg   = "Ready"
-is_exploring = False
-serial_lock  = threading.Lock()
+status_msg    = "Connecting to mBot..."
+is_exploring  = False
+serial_lock   = threading.Lock()
+ser           = None
 
-# ── Serial ────────────────────────────────────────────────────
+# ── Serial Connection (runs in background) ────────────────────
 def connect():
-    global status_msg
+    global ser, status_msg
     print("Connecting to mBot...")
     while True:
         try:
             s = serial.Serial(SERIAL_PORT, BAUD_RATE, timeout=CMD_TIMEOUT)
             time.sleep(2)
             s.reset_input_buffer()
-            status_msg = "Connected to mBot"
-            print("Connected!")
-            return s
+            ser = s
+            status_msg = "Connected to mBot!"
+            print("✅ Connected to mBot!")
+            return
         except Exception as e:
             status_msg = f"Waiting for mBot..."
+            print(f"⏳ Waiting for mBot... ({e})")
             time.sleep(2)
 
-ser = connect()
+# Start serial connection in background so Flask starts immediately
+threading.Thread(target=connect, daemon=True).start()
 
+# ── Send Command ──────────────────────────────────────────────
 def send(cmd):
     global ser, status_msg
+    if ser is None:
+        status_msg = "mBot not connected yet..."
+        return ''
     with serial_lock:
         for attempt in range(CMD_RETRIES):
             try:
@@ -64,13 +71,16 @@ def send(cmd):
                     if ser.in_waiting > 0:
                         return ser.readline().decode().strip()
                     time.sleep(0.05)
+                print(f"⚠️  Timeout on '{cmd}', attempt {attempt+1}/{CMD_RETRIES}")
             except OSError:
                 status_msg = "Reconnecting..."
-                time.sleep(2)
-                ser = connect()
+                print("🔌 Serial dropped! Reconnecting...")
+                ser = None
+                threading.Thread(target=connect, daemon=True).start()
+                time.sleep(3)
     return ''
 
-# ── Sensor + Movement ─────────────────────────────────────────
+# ── Sensor ────────────────────────────────────────────────────
 def scan():
     global last_distance
     resp = send('SCAN')
@@ -81,7 +91,9 @@ def scan():
         last_distance = 999
     return last_distance
 
+# ── Movement ──────────────────────────────────────────────────
 def move_forward():
+    global robot_pos
     d = DIR[robot_facing]
     nr, nc = robot_pos[0]+d[0], robot_pos[1]+d[1]
     if 0 <= nr < GRID_SIZE and 0 <= nc < GRID_SIZE:
@@ -99,9 +111,9 @@ def turn_right():
     send('TR')
     robot_facing = (robot_facing + 1) % 4
 
-def turn_to(target):
-    diff = (target - robot_facing) % 4
-    if diff == 1: turn_right()
+def turn_to(target_facing):
+    diff = (target_facing - robot_facing) % 4
+    if diff == 1:   turn_right()
     elif diff == 3: turn_left()
     elif diff == 2: turn_right(); turn_right()
 
@@ -127,12 +139,13 @@ def dijkstra(start, goal):
             return path[::-1]
         for dr, dc in DIR:
             nb = (current[0]+dr, current[1]+dc)
-            if (0 <= nb[0] < GRID_SIZE and 0 <= nb[1] < GRID_SIZE
-                    and grid[nb[0]][nb[1]] != WALL):
-                nc = cost[current] + 1
-                if nc < cost.get(nb, float('inf')):
-                    cost[nb] = nc
-                    heapq.heappush(open_set, (nc, nb))
+            if (0 <= nb[0] < GRID_SIZE and
+                0 <= nb[1] < GRID_SIZE and
+                grid[nb[0]][nb[1]] != WALL):
+                nc2 = cost[current] + 1
+                if nc2 < cost.get(nb, float('inf')):
+                    cost[nb] = nc2
+                    heapq.heappush(open_set, (nc2, nb))
                     came_from[nb] = current
     return None
 
@@ -149,7 +162,7 @@ def navigate_to(target):
 def run_explore():
     global is_exploring, status_msg
     is_exploring = True
-    status_msg = "Exploring maze..."
+    status_msg   = "Exploring maze..."
     grid[robot_pos[0]][robot_pos[1]] = FREE
     visited.add(tuple(robot_pos))
     stack = [tuple(robot_pos)]
@@ -158,11 +171,13 @@ def run_explore():
         found = False
         for _ in range(4):
             dist  = scan()
-            ahead = (robot_pos[0]+DIR[robot_facing][0], robot_pos[1]+DIR[robot_facing][1])
+            ahead = (robot_pos[0]+DIR[robot_facing][0],
+                     robot_pos[1]+DIR[robot_facing][1])
             if dist <= WALL_THRESHOLD:
                 mark_wall_ahead()
-            elif (0 <= ahead[0] < GRID_SIZE and 0 <= ahead[1] < GRID_SIZE
-                    and tuple(ahead) not in visited):
+            elif (0 <= ahead[0] < GRID_SIZE and
+                  0 <= ahead[1] < GRID_SIZE and
+                  tuple(ahead) not in visited):
                 move_forward()
                 visited.add(tuple(robot_pos))
                 stack.append(tuple(robot_pos))
@@ -170,6 +185,7 @@ def run_explore():
                 status_msg = f"Exploring... {len(visited)} cells mapped"
                 break
             turn_right()
+
         if not found:
             stack.pop()
             if stack:
@@ -177,7 +193,7 @@ def run_explore():
                 navigate_to(stack[-1])
 
     is_exploring = False
-    status_msg = f"Exploration complete! {len(visited)} cells mapped."
+    status_msg   = f"Exploration complete! {len(visited)} cells mapped."
 
 # ── Flask Routes ──────────────────────────────────────────────
 @app.route('/')
@@ -197,6 +213,7 @@ def state():
         'grid_size':    GRID_SIZE,
         'grid':         grid,
         'start':        list(start_pos),
+        'connected':    ser is not None,
     })
 
 @app.route('/cmd/forward')
@@ -239,15 +256,15 @@ def cmd_stop():
 @app.route('/cmd/scan')
 def cmd_scan():
     dist = scan()
-    return jsonify({'ok': True, 'distance': dist})
+    return jsonify({'ok': True, 'distance': dist, 'status': f'Distance: {dist:.1f}cm'})
 
 @app.route('/cmd/explore')
 def cmd_explore():
-    global is_exploring
+    if ser is None:
+        return jsonify({'ok': False, 'status': 'mBot not connected!'})
     if is_exploring:
         return jsonify({'ok': False, 'status': 'Already exploring!'})
-    t = threading.Thread(target=run_explore, daemon=True)
-    t.start()
+    threading.Thread(target=run_explore, daemon=True).start()
     return jsonify({'ok': True, 'status': 'Exploration started!'})
 
 @app.route('/cmd/goto/<int:r>/<int:c>')
@@ -280,7 +297,8 @@ def cmd_reset():
     status_msg   = "Map reset"
     return jsonify({'ok': True, 'status': 'Map reset!'})
 
+# ── Run ───────────────────────────────────────────────────────
 if __name__ == '__main__':
-    print("\n🤖 mBot Control Server")
+    print("\n🤖 mBot Control Server starting...")
     print("Open http://robot.local:5000 on your laptop\n")
     app.run(host='0.0.0.0', port=5000, threaded=True)
