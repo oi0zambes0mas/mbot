@@ -1,0 +1,887 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>mBot Control</title>
+<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Orbitron:wght@400;700;900&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg:       #080c10;
+    --panel:    #0d1318;
+    --border:   #1a2a35;
+    --accent:   #00e5ff;
+    --green:    #00ff88;
+    --red:      #ff3d5a;
+    --yellow:   #ffd700;
+    --dim:      #2a4050;
+    --text:     #c8e6f0;
+    --textdim:  #4a7080;
+    --glow:     0 0 20px rgba(0,229,255,0.3);
+    --glowg:    0 0 20px rgba(0,255,136,0.3);
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Share Tech Mono', monospace;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* Scanline overlay */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background: repeating-linear-gradient(
+      0deg, transparent, transparent 2px,
+      rgba(0,0,0,0.08) 2px, rgba(0,0,0,0.08) 4px
+    );
+    pointer-events: none;
+    z-index: 999;
+  }
+
+  /* Grid background */
+  body::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background-image:
+      linear-gradient(rgba(0,229,255,0.03) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(0,229,255,0.03) 1px, transparent 1px);
+    background-size: 40px 40px;
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  .app {
+    position: relative;
+    z-index: 1;
+    max-width: 1400px;
+    margin: 0 auto;
+    padding: 20px;
+  }
+
+  /* ── Header ── */
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 16px 24px;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    margin-bottom: 20px;
+    position: relative;
+    overflow: hidden;
+  }
+
+  header::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 2px;
+    background: linear-gradient(90deg, transparent, var(--accent), transparent);
+    animation: scan 3s linear infinite;
+  }
+
+  @keyframes scan {
+    0%   { transform: translateX(-100%); }
+    100% { transform: translateX(100%); }
+  }
+
+  .logo {
+    font-family: 'Orbitron', sans-serif;
+    font-size: 22px;
+    font-weight: 900;
+    color: var(--accent);
+    letter-spacing: 4px;
+    text-shadow: var(--glow);
+  }
+
+  .logo span { color: var(--green); }
+
+  .header-stats {
+    display: flex;
+    gap: 24px;
+    font-size: 12px;
+    color: var(--textdim);
+  }
+
+  .stat { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+  .stat-val { color: var(--accent); font-size: 16px; font-weight: bold; }
+
+  .connection-dot {
+    width: 10px; height: 10px;
+    border-radius: 50%;
+    background: var(--green);
+    box-shadow: var(--glowg);
+    animation: pulse 2s ease-in-out infinite;
+  }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50%       { opacity: 0.4; }
+  }
+
+  /* ── Layout ── */
+  .layout {
+    display: grid;
+    grid-template-columns: 300px 1fr 280px;
+    gap: 16px;
+    align-items: start;
+  }
+
+  /* ── Panel base ── */
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    padding: 16px;
+    position: relative;
+  }
+
+  .panel-title {
+    font-family: 'Orbitron', sans-serif;
+    font-size: 10px;
+    letter-spacing: 3px;
+    color: var(--accent);
+    margin-bottom: 16px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  /* ── Map ── */
+  .map-wrapper {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+
+  #mapCanvas {
+    border: 1px solid var(--border);
+    cursor: crosshair;
+    display: block;
+    image-rendering: pixelated;
+  }
+
+  .map-legend {
+    display: flex;
+    gap: 16px;
+    margin-top: 10px;
+    font-size: 11px;
+    color: var(--textdim);
+  }
+
+  .legend-item { display: flex; align-items: center; gap: 6px; }
+  .legend-dot  { width: 10px; height: 10px; border-radius: 2px; }
+
+  #mapHint {
+    margin-top: 8px;
+    font-size: 11px;
+    color: var(--yellow);
+    text-align: center;
+    min-height: 16px;
+  }
+
+  /* ── D-Pad ── */
+  .dpad {
+    display: grid;
+    grid-template-areas:
+      ". up ."
+      "left . right"
+      ". down .";
+    grid-template-columns: 80px 80px 80px;
+    grid-template-rows: 80px 80px 80px;
+    gap: 6px;
+    justify-content: center;
+    margin: 16px 0;
+  }
+
+  .dpad-btn {
+    background: var(--bg);
+    border: 1px solid var(--dim);
+    color: var(--accent);
+    font-size: 22px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.1s;
+    position: relative;
+    overflow: hidden;
+    user-select: none;
+  }
+
+  .dpad-btn:hover  { border-color: var(--accent); box-shadow: var(--glow); background: rgba(0,229,255,0.05); }
+  .dpad-btn:active, .dpad-btn.active {
+    background: rgba(0,229,255,0.15);
+    border-color: var(--accent);
+    transform: scale(0.95);
+  }
+
+  .dpad-btn::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(circle, rgba(0,229,255,0.2) 0%, transparent 70%);
+    opacity: 0;
+    transition: opacity 0.1s;
+  }
+  .dpad-btn:active::after { opacity: 1; }
+
+  .btn-up    { grid-area: up; }
+  .btn-left  { grid-area: left; }
+  .btn-right { grid-area: right; }
+  .btn-down  { grid-area: down; }
+
+  /* ── Action Buttons ── */
+  .action-btns {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-top: 8px;
+  }
+
+  .btn {
+    padding: 10px;
+    border: 1px solid var(--dim);
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 11px;
+    letter-spacing: 1px;
+    cursor: pointer;
+    transition: all 0.15s;
+    text-transform: uppercase;
+  }
+
+  .btn:hover { border-color: var(--accent); color: var(--accent); box-shadow: var(--glow); }
+
+  .btn-explore {
+    grid-column: 1/-1;
+    border-color: var(--green);
+    color: var(--green);
+    font-size: 12px;
+    padding: 14px;
+    letter-spacing: 2px;
+  }
+  .btn-explore:hover { box-shadow: var(--glowg); background: rgba(0,255,136,0.05); }
+  .btn-explore.active { background: rgba(0,255,136,0.1); animation: blink 1s infinite; }
+
+  .btn-stop {
+    border-color: var(--red);
+    color: var(--red);
+  }
+  .btn-stop:hover { box-shadow: 0 0 20px rgba(255,61,90,0.3); }
+
+  @keyframes blink {
+    0%,100% { opacity: 1; }
+    50%      { opacity: 0.6; }
+  }
+
+  /* ── Distance meter ── */
+  .distance-display {
+    text-align: center;
+    margin: 16px 0;
+    padding: 16px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+  }
+
+  .distance-label { font-size: 10px; letter-spacing: 3px; color: var(--textdim); margin-bottom: 6px; }
+
+  .distance-value {
+    font-family: 'Orbitron', sans-serif;
+    font-size: 36px;
+    font-weight: 900;
+    transition: color 0.3s;
+  }
+
+  .distance-unit { font-size: 14px; color: var(--textdim); margin-left: 4px; }
+
+  .distance-bar {
+    height: 4px;
+    background: var(--border);
+    margin-top: 10px;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .distance-fill {
+    height: 100%;
+    background: var(--green);
+    transition: width 0.3s, background 0.3s;
+    box-shadow: var(--glowg);
+  }
+
+  /* ── Facing indicator ── */
+  .compass {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    margin: 16px 0;
+  }
+
+  .compass-ring {
+    width: 80px;
+    height: 80px;
+    border: 2px solid var(--border);
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    background: var(--bg);
+  }
+
+  .compass-arrow {
+    font-size: 28px;
+    transition: transform 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
+    display: block;
+    color: var(--accent);
+    text-shadow: var(--glow);
+  }
+
+  .compass-label { font-size: 12px; color: var(--textdim); letter-spacing: 2px; }
+
+  /* ── Status log ── */
+  .status-log {
+    height: 140px;
+    overflow-y: auto;
+    font-size: 11px;
+    line-height: 1.8;
+  }
+
+  .log-entry {
+    padding: 2px 0;
+    border-bottom: 1px solid rgba(26,42,53,0.5);
+    display: flex;
+    gap: 8px;
+  }
+
+  .log-time  { color: var(--textdim); min-width: 60px; }
+  .log-msg   { color: var(--text); }
+  .log-ok    { color: var(--green); }
+  .log-warn  { color: var(--yellow); }
+  .log-err   { color: var(--red); }
+
+  /* ── Position display ── */
+  .position {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin: 12px 0;
+  }
+
+  .pos-box {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    padding: 10px;
+    text-align: center;
+  }
+
+  .pos-label { font-size: 10px; color: var(--textdim); letter-spacing: 2px; }
+  .pos-val   { font-family: 'Orbitron', sans-serif; font-size: 20px; color: var(--accent); margin-top: 4px; }
+
+  /* ── Keyboard hints ── */
+  .key-hints {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 12px;
+  }
+
+  .key {
+    background: var(--bg);
+    border: 1px solid var(--dim);
+    padding: 3px 8px;
+    font-size: 10px;
+    color: var(--textdim);
+    border-radius: 2px;
+  }
+
+  .key span { color: var(--accent); }
+
+  /* ── Mode toggle ── */
+  .mode-toggle {
+    display: flex;
+    gap: 0;
+    margin-bottom: 16px;
+  }
+
+  .mode-btn {
+    flex: 1;
+    padding: 8px;
+    border: 1px solid var(--dim);
+    background: var(--bg);
+    color: var(--textdim);
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 2px;
+    cursor: pointer;
+    text-transform: uppercase;
+    transition: all 0.15s;
+  }
+
+  .mode-btn.active {
+    background: rgba(0,229,255,0.1);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  /* Scrollbar */
+  ::-webkit-scrollbar { width: 4px; }
+  ::-webkit-scrollbar-track { background: var(--bg); }
+  ::-webkit-scrollbar-thumb { background: var(--dim); }
+
+  @media (max-width: 1100px) {
+    .layout { grid-template-columns: 1fr 1fr; }
+    .map-col { grid-column: 1/-1; order: -1; }
+  }
+
+  @media (max-width: 700px) {
+    .layout { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- Header -->
+  <header>
+    <div class="logo">m<span>BOT</span> CTRL</div>
+    <div class="header-stats">
+      <div class="stat"><span class="stat-val" id="hCells">0</span><span>CELLS</span></div>
+      <div class="stat"><span class="stat-val" id="hDist">--</span><span>CM</span></div>
+      <div class="stat"><span class="stat-val" id="hFacing">N</span><span>FACING</span></div>
+    </div>
+    <div style="display:flex;align-items:center;gap:8px;font-size:11px;color:var(--textdim)">
+      <div class="connection-dot" id="connDot"></div>
+      <span id="connLabel">CONNECTED</span>
+    </div>
+  </header>
+
+  <div class="layout">
+
+    <!-- Left: Controls -->
+    <div>
+      <div class="panel">
+        <div class="panel-title">◈ MOVEMENT</div>
+
+        <!-- Mode -->
+        <div class="mode-toggle">
+          <button class="mode-btn active" id="modeManual" onclick="setMode('manual')">MANUAL</button>
+          <button class="mode-btn" id="modeAuto" onclick="setMode('auto')">AUTO</button>
+        </div>
+
+        <!-- D-Pad -->
+        <div class="dpad" id="dpad">
+          <button class="dpad-btn btn-up"    onclick="cmd('forward')"  id="btnU">▲</button>
+          <button class="dpad-btn btn-left"  onclick="cmd('left')"     id="btnL">◀</button>
+          <button class="dpad-btn btn-right" onclick="cmd('right')"    id="btnR">▶</button>
+          <button class="dpad-btn btn-down"  onclick="cmd('backward')" id="btnD">▼</button>
+        </div>
+
+        <!-- Actions -->
+        <div class="action-btns">
+          <button class="btn btn-explore" id="btnExplore" onclick="toggleExplore()">⬡ EXPLORE MAZE</button>
+          <button class="btn" onclick="cmd('scan')">◎ SCAN</button>
+          <button class="btn btn-stop" onclick="cmd('stop')">■ STOP</button>
+          <button class="btn" onclick="resetMap()">↺ RESET MAP</button>
+        </div>
+
+        <!-- Keyboard hints -->
+        <div class="key-hints" style="margin-top:14px">
+          <div class="key"><span>W</span> fwd</div>
+          <div class="key"><span>S</span> back</div>
+          <div class="key"><span>A</span> left</div>
+          <div class="key"><span>D</span> right</div>
+          <div class="key"><span>Space</span> stop</div>
+          <div class="key"><span>E</span> explore</div>
+        </div>
+      </div>
+
+      <!-- Distance -->
+      <div class="panel" style="margin-top:16px">
+        <div class="panel-title">◈ SENSOR</div>
+        <div class="distance-display">
+          <div class="distance-label">DISTANCE</div>
+          <div>
+            <span class="distance-value" id="distVal">--</span>
+            <span class="distance-unit">cm</span>
+          </div>
+          <div class="distance-bar">
+            <div class="distance-fill" id="distBar" style="width:100%"></div>
+          </div>
+        </div>
+
+        <div class="compass">
+          <div class="compass-ring">
+            <span class="compass-arrow" id="compassArrow">▲</span>
+          </div>
+          <div class="compass-label" id="compassLabel">NORTH</div>
+        </div>
+
+        <div class="position">
+          <div class="pos-box">
+            <div class="pos-label">ROW</div>
+            <div class="pos-val" id="posRow">--</div>
+          </div>
+          <div class="pos-box">
+            <div class="pos-label">COL</div>
+            <div class="pos-val" id="posCol">--</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Center: Map -->
+    <div class="map-col">
+      <div class="panel">
+        <div class="panel-title">◈ MAZE MAP — click to set navigation goal</div>
+        <div class="map-wrapper">
+          <canvas id="mapCanvas" width="600" height="600"></canvas>
+          <div id="mapHint">Click any free cell to navigate there</div>
+          <div class="map-legend">
+            <div class="legend-item"><div class="legend-dot" style="background:#1a2a35"></div>Unknown</div>
+            <div class="legend-item"><div class="legend-dot" style="background:#0d2030"></div>Free</div>
+            <div class="legend-item"><div class="legend-dot" style="background:#00e5ff"></div>Robot</div>
+            <div class="legend-item"><div class="legend-dot" style="background:#1a3a50"></div>Wall</div>
+            <div class="legend-item"><div class="legend-dot" style="background:#00ff88"></div>Visited</div>
+            <div class="legend-item"><div class="legend-dot" style="background:#ff3d5a"></div>Start</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right: Status -->
+    <div>
+      <div class="panel">
+        <div class="panel-title">◈ SYSTEM STATUS</div>
+        <div class="status-log" id="statusLog"></div>
+      </div>
+
+      <div class="panel" style="margin-top:16px">
+        <div class="panel-title">◈ NAVIGATION</div>
+        <div style="font-size:11px;color:var(--textdim);margin-bottom:10px">
+          Click on the map to navigate, or enter coordinates:
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
+          <div>
+            <div style="font-size:10px;color:var(--textdim);margin-bottom:4px">ROW</div>
+            <input id="goalR" type="number" min="0" max="29" placeholder="0"
+              style="width:100%;background:var(--bg);border:1px solid var(--dim);
+                     color:var(--accent);font-family:'Share Tech Mono',monospace;
+                     font-size:14px;padding:8px;outline:none">
+          </div>
+          <div>
+            <div style="font-size:10px;color:var(--textdim);margin-bottom:4px">COL</div>
+            <input id="goalC" type="number" min="0" max="29" placeholder="0"
+              style="width:100%;background:var(--bg);border:1px solid var(--dim);
+                     color:var(--accent);font-family:'Share Tech Mono',monospace;
+                     font-size:14px;padding:8px;outline:none">
+          </div>
+        </div>
+        <button class="btn" style="width:100%;border-color:var(--yellow);color:var(--yellow);padding:12px"
+          onclick="gotoCoords()">⟶ NAVIGATE TO GOAL</button>
+      </div>
+
+      <div class="panel" style="margin-top:16px">
+        <div class="panel-title">◈ STATS</div>
+        <div style="display:grid;gap:8px;font-size:12px">
+          <div style="display:flex;justify-content:space-between">
+            <span style="color:var(--textdim)">Cells mapped</span>
+            <span id="statVisited" style="color:var(--green)">0</span>
+          </div>
+          <div style="display:flex;justify-content:space-between">
+            <span style="color:var(--textdim)">Grid size</span>
+            <span style="color:var(--accent)">30 × 30</span>
+          </div>
+          <div style="display:flex;justify-content:space-between">
+            <span style="color:var(--textdim)">Status</span>
+            <span id="statStatus" style="color:var(--yellow)">Ready</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+  const canvas  = document.getElementById('mapCanvas');
+  const ctx     = canvas.getContext('2d');
+  const GRID    = 30;
+  const CELL    = canvas.width / GRID;
+
+  let state     = null;
+  let mode      = 'manual';
+  let exploring = false;
+
+  // ── Logging ───────────────────────────────────────────────
+  function log(msg, type='') {
+    const log  = document.getElementById('statusLog');
+    const now  = new Date();
+    const time = `${now.getHours().toString().padStart(2,'0')}:${now.getMinutes().toString().padStart(2,'0')}:${now.getSeconds().toString().padStart(2,'0')}`;
+    const div  = document.createElement('div');
+    div.className = 'log-entry';
+    div.innerHTML = `<span class="log-time">${time}</span><span class="log-msg ${type}">${msg}</span>`;
+    log.prepend(div);
+    while (log.children.length > 50) log.removeChild(log.lastChild);
+  }
+
+  // ── Commands ──────────────────────────────────────────────
+  async function cmd(action) {
+    try {
+      const r = await fetch(`/cmd/${action}`);
+      const d = await r.json();
+      log(d.status || action, d.ok ? 'log-ok' : 'log-warn');
+      if (d.distance !== undefined) updateDistance(d.distance);
+    } catch(e) {
+      log(`Error: ${e.message}`, 'log-err');
+    }
+  }
+
+  async function gotoCell(r, c) {
+    try {
+      const res = await fetch(`/cmd/goto/${r}/${c}`);
+      const d   = await res.json();
+      log(d.status, d.ok ? 'log-ok' : 'log-warn');
+    } catch(e) {
+      log(`Nav error: ${e.message}`, 'log-err');
+    }
+  }
+
+  async function gotoCoords() {
+    const r = parseInt(document.getElementById('goalR').value);
+    const c = parseInt(document.getElementById('goalC').value);
+    if (isNaN(r) || isNaN(c)) { log('Enter valid coordinates', 'log-warn'); return; }
+    log(`Navigating to (${r}, ${c})...`);
+    await gotoCell(r, c);
+  }
+
+  async function toggleExplore() {
+    if (exploring) {
+      await cmd('stop');
+      exploring = false;
+    } else {
+      const res = await fetch('/cmd/explore');
+      const d   = await res.json();
+      log(d.status, d.ok ? 'log-ok' : 'log-warn');
+      if (d.ok) exploring = true;
+    }
+    updateExploreBtn();
+  }
+
+  function updateExploreBtn() {
+    const btn = document.getElementById('btnExplore');
+    btn.classList.toggle('active', exploring);
+    btn.textContent = exploring ? '⬡ STOP EXPLORE' : '⬡ EXPLORE MAZE';
+  }
+
+  async function resetMap() {
+    await cmd('reset');
+    log('Map reset', 'log-warn');
+  }
+
+  function setMode(m) {
+    mode = m;
+    document.getElementById('modeManual').classList.toggle('active', m==='manual');
+    document.getElementById('modeAuto').classList.toggle('active', m==='auto');
+    document.getElementById('dpad').style.opacity = m==='manual' ? '1' : '0.4';
+  }
+
+  // ── State Polling ─────────────────────────────────────────
+  async function pollState() {
+    try {
+      const r = await fetch('/state');
+      state   = await r.json();
+      updateUI(state);
+    } catch(e) {
+      document.getElementById('connLabel').textContent = 'DISCONNECTED';
+      document.getElementById('connDot').style.background = 'var(--red)';
+    }
+  }
+
+  function updateUI(s) {
+    // Header
+    document.getElementById('hCells').textContent  = s.visited;
+    document.getElementById('hDist').textContent   = s.distance > 900 ? '∞' : s.distance.toFixed(1);
+    document.getElementById('hFacing').textContent = s.facing_name;
+
+    // Sensor
+    updateDistance(s.distance);
+
+    // Compass
+    const arrows = ['▲','▶','▼','◀'];
+    const names  = ['NORTH','EAST','SOUTH','WEST'];
+    const rots   = [0, 90, 180, 270];
+    document.getElementById('compassArrow').textContent    = arrows[s.facing];
+    document.getElementById('compassArrow').style.transform = `rotate(${rots[s.facing]}deg)`;
+    document.getElementById('compassLabel').textContent    = names[s.facing];
+
+    // Position
+    document.getElementById('posRow').textContent  = s.robot_pos[0];
+    document.getElementById('posCol').textContent  = s.robot_pos[1];
+
+    // Stats
+    document.getElementById('statVisited').textContent = s.visited;
+    document.getElementById('statStatus').textContent  = s.status;
+
+    // Explore state
+    if (exploring !== s.is_exploring) {
+      exploring = s.is_exploring;
+      updateExploreBtn();
+    }
+
+    // Map
+    drawMap(s);
+  }
+
+  function updateDistance(dist) {
+    const el  = document.getElementById('distVal');
+    const bar = document.getElementById('distBar');
+    const MAX = 100;
+
+    el.textContent = dist > 900 ? '∞' : dist.toFixed(1);
+
+    const pct = Math.min(dist / MAX, 1) * 100;
+    bar.style.width = pct + '%';
+
+    if (dist < 10) {
+      el.style.color  = 'var(--red)';
+      bar.style.background = 'var(--red)';
+    } else if (dist < 20) {
+      el.style.color  = 'var(--yellow)';
+      bar.style.background = 'var(--yellow)';
+    } else {
+      el.style.color  = 'var(--green)';
+      bar.style.background = 'var(--green)';
+    }
+  }
+
+  // ── Map Drawing ───────────────────────────────────────────
+  function drawMap(s) {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    for (let r = 0; r < GRID; r++) {
+      for (let c = 0; c < GRID; c++) {
+        const x   = c * CELL;
+        const y   = r * CELL;
+        const val = s.grid[r][c];
+        const key = `${r},${c}`;
+
+        if (r === s.robot_pos[0] && c === s.robot_pos[1]) {
+          // Robot
+          ctx.fillStyle = '#001a20';
+          ctx.fillRect(x, y, CELL, CELL);
+          ctx.fillStyle = '#00e5ff';
+          ctx.font = `${CELL * 0.7}px Arial`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          const arrows = ['▲','▶','▼','◀'];
+          ctx.fillText(arrows[s.facing], x + CELL/2, y + CELL/2);
+          // Glow
+          ctx.shadowColor = '#00e5ff';
+          ctx.shadowBlur  = 8;
+          ctx.fillText(arrows[s.facing], x + CELL/2, y + CELL/2);
+          ctx.shadowBlur  = 0;
+        } else if (r === s.start[0] && c === s.start[1]) {
+          ctx.fillStyle = 'rgba(255,61,90,0.3)';
+          ctx.fillRect(x, y, CELL, CELL);
+          ctx.fillStyle = '#ff3d5a';
+          ctx.font = `bold ${CELL * 0.55}px Share Tech Mono`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('S', x + CELL/2, y + CELL/2);
+        } else if (val === 2) {
+          // Wall
+          ctx.fillStyle = '#0a1e2a';
+          ctx.fillRect(x, y, CELL, CELL);
+          ctx.fillStyle = 'rgba(0,229,255,0.08)';
+          ctx.fillRect(x, y, CELL, CELL);
+          ctx.strokeStyle = 'rgba(0,229,255,0.15)';
+          ctx.lineWidth = 0.5;
+          ctx.strokeRect(x+0.5, y+0.5, CELL-1, CELL-1);
+        } else if (val === 1) {
+          // Free/visited
+          ctx.fillStyle = '#0d2030';
+          ctx.fillRect(x, y, CELL, CELL);
+          ctx.strokeStyle = 'rgba(0,229,255,0.07)';
+          ctx.lineWidth = 0.5;
+          ctx.strokeRect(x+0.5, y+0.5, CELL-1, CELL-1);
+          // Visited dot
+          ctx.fillStyle = 'rgba(0,255,136,0.15)';
+          ctx.beginPath();
+          ctx.arc(x+CELL/2, y+CELL/2, CELL*0.15, 0, Math.PI*2);
+          ctx.fill();
+        } else {
+          // Unknown
+          ctx.fillStyle = '#080c10';
+          ctx.fillRect(x, y, CELL, CELL);
+        }
+      }
+    }
+
+    // Grid lines
+    ctx.strokeStyle = 'rgba(0,229,255,0.05)';
+    ctx.lineWidth   = 0.5;
+    for (let i = 0; i <= GRID; i++) {
+      ctx.beginPath(); ctx.moveTo(i*CELL, 0); ctx.lineTo(i*CELL, canvas.height); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, i*CELL); ctx.lineTo(canvas.width, i*CELL); ctx.stroke();
+    }
+  }
+
+  // ── Map Click ─────────────────────────────────────────────
+  canvas.addEventListener('click', e => {
+    if (!state) return;
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    const c = Math.floor((e.clientX - rect.left) * scaleX / CELL);
+    const r = Math.floor((e.clientY - rect.top)  * scaleY / CELL);
+    if (r < 0 || r >= GRID || c < 0 || c >= GRID) return;
+
+    document.getElementById('goalR').value = r;
+    document.getElementById('goalC').value = c;
+    document.getElementById('mapHint').textContent = `Goal set: (${r}, ${c}) — hit Navigate or press G`;
+    log(`Goal set to (${r}, ${c})`);
+  });
+
+  // ── Keyboard ──────────────────────────────────────────────
+  const keyMap = {
+    'w': () => { flashBtn('btnU'); cmd('forward');  },
+    's': () => { flashBtn('btnD'); cmd('backward'); },
+    'a': () => { flashBtn('btnL'); cmd('left');     },
+    'd': () => { flashBtn('btnR'); cmd('right');    },
+    ' ': () => cmd('stop'),
+    'e': () => toggleExplore(),
+    'g': () => gotoCoords(),
+  };
+
+  document.addEventListener('keydown', e => {
+    if (e.target.tagName === 'INPUT') return;
+    const fn = keyMap[e.key.toLowerCase()];
+    if (fn) { e.preventDefault(); fn(); }
+  });
+
+  function flashBtn(id) {
+    const el = document.getElementById(id);
+    el.classList.add('active');
+    setTimeout(() => el.classList.remove('active'), 150);
+  }
+
+  // ── Init ──────────────────────────────────────────────────
+  log('Control panel online', 'log-ok');
+  log('Use WASD or D-pad to drive', '');
+  log('Click map to set navigation goal', '');
+
+  pollState();
+  setInterval(pollState, 500);
+</script>
+</body>
+</html>
